@@ -9,6 +9,7 @@
 // POST   /patients/:clientId/files            -> upload a document (multipart field "file")
 // GET    /patients/files/:id                  -> download / view a document
 // DELETE /patients/files/:id                  -> delete a document (admin or uploader)
+// POST   /patients/transcribe                 -> dictation: audio -> text (mode=session also splits it into the session fields)
 //
 // Documents are stored in MongoDB (GridFS bucket "patientFiles") because Render's disk is wiped on
 // every deploy. Every route requires login: medical data is never public.
@@ -20,6 +21,7 @@ const Transaction = require('../models/transaction');
 const PatientProfile = require('../models/patientProfile');
 const PatientSession = require('../models/patientSession');
 const authentification = require('../middlewares/authentification');
+const { transcribe, structureSession, TranscriptionError } = require('../services/transcription');
 const router = new express.Router();
 
 const MAX_FILE_MB = 20;
@@ -298,6 +300,34 @@ router.delete('/patients/files/:id', authentification, async (req, res) => {
         res.status(200).send({ deleted: req.params.id });
     } catch (e) {
         sendError(res, e, 'deleting file');
+    }
+});
+
+// ---- Dictation ----
+// The recording is kept in memory only (multer memoryStorage), sent for transcription and dropped when the
+// request ends. It is never written to disk or the database; the transcript is returned, not stored or logged.
+const MAX_AUDIO_MB = 25; // OpenAI limit
+const audioUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_AUDIO_MB * 1024 * 1024, files: 1 } });
+
+router.post('/patients/transcribe', authentification, (req, res, next) => {
+    audioUpload.single('audio')(req, res, (err) => {
+        if (!err) return next();
+        const message = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE' ? `Recording is larger than ${MAX_AUDIO_MB} MB, please record shorter parts` : 'Invalid recording';
+        res.status(400).send({ message });
+    });
+}, async (req, res) => {
+    try {
+        if (!req.file || !req.file.buffer || req.file.size === 0) throw new HttpError(400, 'No recording received');
+        if (!/^audio\//.test(req.file.mimetype) && req.file.mimetype !== 'video/webm') throw new HttpError(400, 'The file is not an audio recording');
+        const text = await transcribe(req.file.buffer, req.file.mimetype);
+        req.file.buffer = null; // drop the audio as soon as it is transcribed
+        const fields = req.body.mode === 'session' && text ? await structureSession(text) : undefined;
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).send({ text, ...(fields ? { fields } : {}) });
+    } catch (e) {
+        if (req.file) req.file.buffer = null;
+        if (e instanceof TranscriptionError) return res.status(e.status).send({ message: e.message });
+        sendError(res, e, 'transcribing');
     }
 });
 

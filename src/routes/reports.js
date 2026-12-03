@@ -1,18 +1,23 @@
 // Report totals computed in MongoDB, so the frontend no longer downloads every transaction.
 //
 // GET /reports/aggregate?from=YYYY-MM-DD&to=YYYY-MM-DD&by=center|worker|service&period=month|day
-//                       &center=id1,id2&worker=id1,id2
+//                       &center=id1,id2&worker=id1,id2&bank=1
 //
 // Response: { rows: [{ center|worker|service?, period?, type: "revenue"|"cost", amount, count }] }
 //   - amount is EXCLUDING taxes: cost / (1 + taxes/100)   (taxes is a percentage)
 //   - costs = transactions with typeOfTransaction "cost" + every cost transaction
 //   - periods are UTC: "2026-03" (month) or "2026-03-05" (day)
 //   - regular users only get totals for their own records (same rule as the lists)
+//   - bank=1 (administrators, used by Cash Flow): Société Générale expenses are added as costs of the BOSQUET
+//     center (the account belongs to the cabinet at 40 Avenue Bosquet), with their category as "service".
+//     Bank amounts are what the bank debited (no VAT breakdown on statements).
 const express = require('express');
 const Transaction = require('../models/transaction');
 const CostTransaction = require('../models/costTransaction');
+const Center = require('../models/center');
+const { BankMovement } = require('../models/bank');
 const authentification = require('../middlewares/authentification');
-const { BadRequest, buildTransactionFilter } = require('../services/query');
+const { BadRequest, buildTransactionFilter, parseDay } = require('../services/query');
 const router = new express.Router();
 
 const GROUP_FIELDS = ['center', 'worker', 'service'];
@@ -34,6 +39,30 @@ const NET_AMOUNT = {
         }
     }
 };
+
+// Société Générale expenses as BOSQUET costs (only when asked for, for admins, and when the filters allow it)
+async function bankUnion(req) {
+    if (req.query.bank !== '1' || !req.user || req.user.isAdmin !== true) return [];
+    if (req.query.worker || req.query.client || req.query.service) return []; // bank movements have none of these
+    const bosquet = await Center.findOne({ name: /^\s*BOSQUET\s*$/i }, { _id: 1 }).lean();
+    if (!bosquet) return [];
+    const bosquetId = String(bosquet._id);
+    if (req.query.center && !String(req.query.center).split(',').map((c) => c.trim()).includes(bosquetId)) return [];
+    const date = {};
+    const from = parseDay(req.query.from, false);
+    const to = parseDay(req.query.to, true);
+    if (from) date.$gte = from;
+    if (to) date.$lte = to;
+    return [{
+        $unionWith: {
+            coll: BankMovement.collection.name,
+            pipeline: [
+                { $match: { direction: 'expense', ...(from || to ? { date } : {}) } },
+                { $project: { center: { $literal: bosquetId }, worker: { $literal: null }, service: '$category', date: 1, type: { $literal: 'cost' }, amount: '$amount' } },
+            ],
+        },
+    }];
+}
 
 router.get('/reports/aggregate', authentification, async (req, res) => {
     try {
@@ -61,6 +90,7 @@ router.get('/reports/aggregate', authentification, async (req, res) => {
                     pipeline: [{ $match: match }, project({ $literal: 'cost' })]
                 }
             },
+            ...(await bankUnion(req)),
             { $match: { type: { $ne: null } } },
             {
                 $group: {

@@ -49,6 +49,14 @@ const userSchema = new mongoose.Schema({
     percentage: {
         type: Number,
         required: true
+    },
+    // Deactivated users keep their history (transactions show their name) but cannot log in
+    active: {
+        type: Boolean,
+        default: true
+    },
+    deactivatedAt: {
+        type: Date
     }
 });
 
@@ -81,7 +89,7 @@ userSchema.methods.generateAuthTokenAndSaveUser = async function() {
 
 userSchema.statics.findUser = async(email, password) => {
     const user = await User.findOne({ email });
-    if (!user || !user.password) {
+    if (!user || !user.password || user.active === false) {
         throw new Error('Invalid email or password');
     }
 

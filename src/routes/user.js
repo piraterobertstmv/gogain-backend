@@ -1,12 +1,15 @@
 const express = require('express');
 const User = require('../models/user');
+const Transaction = require('../models/transaction');
+const CostTransaction = require('../models/costTransaction');
+const PatientSession = require('../models/patientSession');
 const authentification = require('../middlewares/authentification');
 const { requireAdmin } = require('../middlewares/authentification');
 const router = new express.Router();
 
 // Fields an admin may set on a user. Anything else in the body is ignored
 // (prevents writing authTokens, _id, etc. through the API).
-const ADMIN_EDITABLE_FIELDS = ['email', 'password', 'firstName', 'lastName', 'isAdmin', 'centers', 'services', 'percentage'];
+const ADMIN_EDITABLE_FIELDS = ['email', 'password', 'firstName', 'lastName', 'isAdmin', 'centers', 'services', 'percentage', 'active'];
 // Fields a regular user may change on their own account.
 const SELF_EDITABLE_FIELDS = ['password'];
 
@@ -88,6 +91,9 @@ router.patch('/users/:id', authentification, async (req, res) => {
 });
 
 // Delete a user (admin only, not yourself)
+// "Delete" a user. Users with any history (transactions, costs, patient sessions) are DEACTIVATED instead:
+// the account stays so their name keeps showing on their records, but they can no longer log in and are
+// hidden from the worker choices. Only users without any history are removed for good.
 router.delete('/users/:id', authentification, requireAdmin, async (req, res) => {
     const userId = req.params.id;
 
@@ -96,8 +102,25 @@ router.delete('/users/:id', authentification, requireAdmin, async (req, res) => 
     }
 
     try {
+        const user = await User.findById(userId);
+        if (!user) return res.status(404).send({ message: 'User not found' });
+
+        const [transactions, costs, sessions] = await Promise.all([
+            Transaction.countDocuments({ worker: userId }),
+            CostTransaction.countDocuments({ worker: userId }),
+            PatientSession.countDocuments({ $or: [{ worker: userId }, { createdBy: userId }] }),
+        ]);
+
+        if (transactions + costs + sessions > 0) {
+            user.active = false;
+            user.deactivatedAt = new Date();
+            user.authTokens = []; // logged out everywhere
+            await user.save();
+            return res.status(200).send({ userId, deactivated: true, history: { transactions, costs, sessions }, user });
+        }
+
         const deleteInfos = await User.deleteOne({ _id: userId });
-        res.status(200).send({ userId, deleteInfos });
+        res.status(200).send({ userId, deleted: true, deleteInfos });
     } catch(e) {
         sendUserError(res, e, 'Error deleting user');
     }

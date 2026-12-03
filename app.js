@@ -8,6 +8,7 @@ const transactionRoutes = require('./src/routes/transaction');
 const costsRoutes = require('./src/routes/costs');
 const costTransactionRoutes = require('./src/routes/costTransaction');
 const reportRoutes = require('./src/routes/reports');
+const patientRoutes = require('./src/routes/patients');
 
 const cors = require('cors');
 const compression = require('compression');
@@ -71,6 +72,7 @@ app.use(transactionRoutes);
 app.use(costsRoutes);
 app.use(costTransactionRoutes);
 app.use(reportRoutes);
+app.use(patientRoutes);
 
 // Basic route to confirm the server is running
 app.get('/', (req, res) => {

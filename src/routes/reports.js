@@ -94,4 +94,41 @@ router.get('/reports/aggregate', authentification, async (req, res) => {
     }
 });
 
+// GET /reports/top-clients?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=10
+//
+// Clients (patients) who spent the most: revenue transactions with typeOfClient "client",
+// grouped by client, amounts INCLUDING taxes (the price the client paid).
+// No from/to = all time. Same ownership rule as the lists (regular users: their own records).
+// Response: { clients: [{ client: id, total, count }] }, highest total first.
+router.get('/reports/top-clients', authentification, async (req, res) => {
+    try {
+        const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+        const match = {
+            ...buildTransactionFilter(req),
+            typeOfTransaction: 'revenue',
+            typeOfClient: 'client',
+            client: { $nin: [null, ''] }
+        };
+
+        const groups = await Transaction.aggregate([
+            { $match: match },
+            { $group: { _id: '$client', total: { $sum: { $ifNull: ['$cost', 0] } }, count: { $sum: 1 } } },
+            { $sort: { total: -1, _id: 1 } },
+            { $limit: limit }
+        ]);
+
+        const clients = groups.map(g => ({
+            client: g._id,
+            total: Math.round(g.total * 100) / 100,
+            count: g.count
+        }));
+
+        res.status(200).send({ clients });
+    } catch (e) {
+        if (e instanceof BadRequest) return res.status(400).send({ message: e.message });
+        console.error('Error computing top clients:', e);
+        res.status(500).send({ message: 'Failed to compute top clients' });
+    }
+});
+
 module.exports = router;

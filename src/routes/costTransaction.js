@@ -2,7 +2,7 @@ const express = require('express');
 const CostTransaction = require('../models/costTransaction');
 const authentification = require('../middlewares/authentification');
 const { ownershipFilter, sanitizeTransactionBody } = require('../services/ownership');
-const { BadRequest, buildTransactionFilter, parsePaging, isPagedRequest } = require('../services/query');
+const { BadRequest, buildTransactionFilter, parsePaging, parseSortOrder, isPagedRequest } = require('../services/query');
 const router = new express.Router();
 
 // Get cost transactions (admins: all, regular users: their own)
@@ -12,16 +12,17 @@ router.get('/cost-transactions', authentification, async (req, res, next) => {
         const filter = buildTransactionFilter(req);
 
         // Paged: ?page=0&limit=100 (+ center/client/worker/service/from/to filters)
+        const order = parseSortOrder(req.query);
         if (isPagedRequest(req.query)) {
             const { page, limit, skip } = parsePaging(req.query);
             const [costs, total] = await Promise.all([
-                CostTransaction.find(filter, { index: 0 }).sort({ date: 1, _id: 1 }).skip(skip).limit(limit).lean(),
+                CostTransaction.find(filter, { index: 0 }).sort({ date: order, _id: order }).skip(skip).limit(limit).lean(),
                 CostTransaction.countDocuments(filter)
             ]);
             return res.status(200).send({ costs, total, page, limit });
         }
 
-        const costs = await CostTransaction.find(filter, { index: 0 }).sort({ date: 1, _id: 1 }).lean();
+        const costs = await CostTransaction.find(filter, { index: 0 }).sort({ date: order, _id: order }).lean();
         res.status(200).send({ costs });
     } catch(e) {
         if (e instanceof BadRequest) return res.status(400).send({ message: e.message });

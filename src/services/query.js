@@ -53,8 +53,13 @@ function parsePaging(query) {
     return { page, limit, skip: page * limit };
 }
 
+// Date order for lists: `sort=desc` = newest first; anything else = oldest first (the original order)
+function parseSortOrder(query) {
+    return query.sort === 'desc' ? -1 : 1;
+}
+
 function isPagedRequest(query) {
     return query.page !== undefined;
 }
 
-module.exports = { BadRequest, parseIdList, parseDay, buildTransactionFilter, parsePaging, isPagedRequest };
+module.exports = { BadRequest, parseIdList, parseDay, buildTransactionFilter, parsePaging, parseSortOrder, isPagedRequest };

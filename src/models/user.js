@@ -64,14 +64,14 @@ userSchema.methods.toJSON = function() {
 userSchema.methods.generateAuthTokenAndSaveUser = async function() {
     const token = jwt.sign({ _id: this._id.toString() }, process.env.JWT_SECRET, { expiresIn: '24h' });
 
-    // Drop expired/invalid tokens so the array doesn't grow forever
+    // Drop EXPIRED tokens so the array doesn't grow forever. Only the expiry date is checked, not the
+    // signature: production and local development share this database with different JWT secrets, and
+    // verifying here deleted the other environment's tokens (logging the user out there).
+    // Requests are still fully verified in the authentication middleware.
+    const now = Math.floor(Date.now() / 1000);
     this.authTokens = this.authTokens.filter(({ authToken }) => {
-        try {
-            jwt.verify(authToken, process.env.JWT_SECRET);
-            return true;
-        } catch (e) {
-            return false;
-        }
+        const decoded = jwt.decode(authToken);
+        return !!decoded && typeof decoded.exp === 'number' && decoded.exp > now;
     });
 
     this.authTokens.push({ authToken: token });

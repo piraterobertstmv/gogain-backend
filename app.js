@@ -9,6 +9,7 @@ const costsRoutes = require('./src/routes/costs');
 const costTransactionRoutes = require('./src/routes/costTransaction');
 const reportRoutes = require('./src/routes/reports');
 const patientRoutes = require('./src/routes/patients');
+const bankRoutes = require('./src/routes/bank');
 
 const cors = require('cors');
 const compression = require('compression');
@@ -26,8 +27,7 @@ if (!process.env.JWT_SECRET) {
 const defaultOrigins = process.env.NODE_ENV === 'production'
   ? [
       'https://gogain-frontend.vercel.app',
-      'https://gogain.co',
-      'https://pdf-expense-tracker.vercel.app' // external PDF extractor that posts imports
+      'https://gogain.co'
     ]
   // Development: any localhost / 127.0.0.1 port (Vite moves to 5174, 5175… when 5173 is busy)
   : [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/];
@@ -73,6 +73,7 @@ app.use(costsRoutes);
 app.use(costTransactionRoutes);
 app.use(reportRoutes);
 app.use(patientRoutes);
+app.use(bankRoutes);
 
 // Basic route to confirm the server is running
 app.get('/', (req, res) => {

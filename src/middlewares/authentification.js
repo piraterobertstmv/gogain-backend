@@ -11,6 +11,7 @@ const authentification = async(req, res, next) => {
         const user = await User.findOne({ _id: decodedToken._id, 'authTokens.authToken': authToken });
 
         if (!user) throw new Error('Unknown token');
+        if (user.active === false) throw new Error('Account deactivated');
 
         req.authToken = authToken;
         req.user = user;
